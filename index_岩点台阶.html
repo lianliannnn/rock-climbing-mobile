@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>7680x1080 超清性能优化极速台阶</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #0A0005; 
+            overflow: hidden;
+            user-select: none;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        #gameCanvas {
+            display: block;
+            width: 100vw; 
+            height: auto;
+            max-height: 100vh;
+            box-shadow: 0 0 50px rgba(255, 20, 147, 0.5);
+        }
+        #recording-indicator {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            color: #FF0000;
+            font-size: 24px;
+            font-family: sans-serif;
+            font-weight: bold;
+            display: none;
+            text-shadow: 0 0 10px #FF0000;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="recording-indicator">🔴 正在录制超宽屏视频... (按 'R' 键停止并下载)</div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const RENDER_WIDTH = 7680;
+        const RENDER_HEIGHT = 1080;
+        canvas.width = RENDER_WIDTH;
+        canvas.height = RENDER_HEIGHT;
+
+        const rainbowColors = [
+            '#FF0000', '#FF7F00', '#FFEA00', '#00FF00', 
+            '#00FFFF', '#0033FF', '#FF00FF'
+        ];
+        
+        const holdTypes = ['circle', 'oval', 'triangle', 'rectangle', 'oval_ring', 'irregular_triangle'];
+
+        let holds = [];
+        let speedLines = [];
+        let lightStreams = []; 
+        let cameraY = 0;
+        let isStaircaseMode = false;
+        
+        let stairCurrentX = 0;
+        let stairCurrentY = 0;
+        let stairDirection = 1;
+        
+        const stepWidth = 260;  
+        const stepHeight = 40;  
+
+        // ---------------- 录屏核心逻辑 ----------------
+        let mediaRecorder;
+        let recordedChunks = [];
+
+        function initRecorder() {
+            const stream = canvas.captureStream(60);
+            let options = { mimeType: 'video/webm; codecs=vp9' };
+            if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+                options = { mimeType: 'video/webm' }; 
+            }
+
+            mediaRecorder = new MediaRecorder(stream, options);
+
+            mediaRecorder.ondataavailable = function(e) {
+                if (e.data.size > 0) {
+                    recordedChunks.push(e.data);
+                }
+            };
+
+            mediaRecorder.onstop = function() {
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.style.display = 'none';
+                a.href = url;
+                a.download = 'staircase_7680x1080.webm'; 
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                }, 100);
+                document.getElementById('recording-indicator').style.display = 'none';
+                alert('✅ 视频已生成！请查看浏览器的下载列表。\n(可使用剪映或PR将其转为MP4/MOV)');
+            };
+        }
+        initRecorder();
+        // ----------------------------------------------
+
+        // 性能优化：流光渐变池复用
+        const streamGradientCache = {};
+        function getStreamImage(r, g, b) {
+            let key = `${r},${g},${b}`;
+            if (!streamGradientCache[key]) {
+                let offCanvas = document.createElement('canvas');
+                offCanvas.width = 1;
+                offCanvas.height = 1024;
+                let c = offCanvas.getContext('2d');
+                let grad = c.createLinearGradient(0, 0, 0, 1024);
+                grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
+                grad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 1)`);
+                grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+                c.fillStyle = grad;
+                c.fillRect(0, 0, 1, 1024);
+                streamGradientCache[key] = offCanvas;
+            }
+            return streamGradientCache[key];
+        }
+
+        class LightStream {
+            constructor() {
+                this.reset();
+                this.y = Math.random() * RENDER_HEIGHT * 2 - RENDER_HEIGHT; 
+            }
+            reset() {
+                this.x = Math.random() * RENDER_WIDTH;
+                this.y = -Math.random() * 1000 - 800; 
+                this.length = 500 + Math.random() * 2000; 
+                this.width = 5 + Math.random() * 80;      
+                this.speed = 40 + Math.random() * 80; 
+                this.alpha = 0.1 + Math.random() * 0.45;
+
+                const colors = [
+                    {r: 255, g: 20, b: 147},   
+                    {r: 255, g: 105, b: 180},  
+                    {r: 255, g: 255, b: 255},  
+                    {r: 199, g: 21, b: 133}    
+                ];
+                this.colorInfo = colors[Math.floor(Math.random() * colors.length)];
+            }
+            update() {
+                let currentSpeed = isStaircaseMode ? this.speed : this.speed * 0.05;
+                this.y += currentSpeed;
+                
+                if (this.y > RENDER_HEIGHT) {
+                    this.reset();
+                    if (!isStaircaseMode) {
+                        this.y = -this.length; 
+                    }
+                }
+            }
+            draw() {
+                let img = getStreamImage(this.colorInfo.r, this.colorInfo.g, this.colorInfo.b);
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.globalAlpha = this.alpha;
+                ctx.drawImage(img, this.x, this.y, this.width, this.length);
+                ctx.restore();
+            }
+        }
+
+        class SpeedLine {
+            constructor() {
+                this.reset();
+                this.y = Math.random() * RENDER_HEIGHT; 
+            }
+            reset() {
+                this.x = Math.random() * RENDER_WIDTH;
+                this.y = -200 - Math.random() * 800; 
+                this.length = 200 + Math.random() * 800; 
+                this.speed = 40 + Math.random() * 70; 
+                
+                let weightRandom = Math.random();
+                if (weightRandom > 0.9) {
+                    this.width = 12 + Math.random() * 20; 
+                    this.alpha = 0.8 + Math.random() * 0.2; 
+                } else if (weightRandom > 0.5) {
+                    this.width = 5 + Math.random() * 8; 
+                    this.alpha = 0.5 + Math.random() * 0.4;
+                } else {
+                    this.width = 2 + Math.random() * 4; 
+                    this.alpha = 0.3 + Math.random() * 0.3;
+                }
+            }
+            update() {
+                if (!isStaircaseMode) return;
+                this.y += this.speed; 
+                if (this.y > RENDER_HEIGHT) {
+                    this.reset();
+                }
+            }
+            draw() {
+                if (!isStaircaseMode) return;
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x, this.y + this.length);
+                ctx.strokeStyle = `rgba(0, 0, 0, ${this.alpha})`;
+                ctx.lineWidth = this.width;
+                ctx.lineCap = 'butt'; 
+                ctx.stroke();
+            }
+        }
+
+        class Hold {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.targetX = x;
+                this.targetY = y;
+                this.color = rainbowColors[Math.floor(Math.random() * rainbowColors.length)];
+                this.type = holdTypes[Math.floor(Math.random() * holdTypes.length)];
+                this.size = 30 + Math.random() * 60; 
+                this.rotation = Math.random() * Math.PI * 2;
+                
+                if (this.type === 'irregular_triangle') {
+                    this.points = [];
+                    for(let i=0; i<3; i++) {
+                        let angle = (i * (Math.PI * 2 / 3)) + Math.random() * 1.5;
+                        let r = this.size * (0.5 + Math.random() * 1.2);
+                        this.points.push({ x: Math.cos(angle)*r, y: Math.sin(angle)*r });
+                    }
+                }
+
+                // 性能优化：提前计算好体积素描线数据，不用每帧计算Math.cos等
+                this.precalcHatching();
+                // 性能优化：将死吃性能的双层光晕和底色在离屏Canvas上缓存成一张图
+                this.createOffscreenCache();
+            }
+
+            precalcHatching() {
+                this.hatchLines = [];
+                let numLines = 5 + Math.floor(Math.random() * 4); 
+                let spacing = this.size * 0.22; 
+                
+                let shadeCx = -this.size * 0.2; 
+                let shadeCy = -this.size * 0.4;
+                
+                if (this.type === 'rectangle') { shadeCx = -this.size * 0.3; }
+                if (this.type === 'oval') { shadeCy = -this.size * 0.5; }
+                if (this.type === 'oval_ring') { shadeCy = -this.size * 0.6; } 
+                if (this.type === 'triangle' || this.type === 'irregular_triangle') { 
+                    shadeCx = 0; 
+                    shadeCy = -this.size * 0.35; 
+                }
+
+                for (let i = 0; i < numLines; i++) {
+                    let lw = 2.0 + Math.random() * 3.0; 
+                    let offsetX = shadeCx + (i - (numLines - 1) / 2) * spacing + (Math.random() * 6 - 3);
+                    let offsetY = shadeCy + (Math.random() * 6 - 3);
+                    
+                    let len = this.size * (0.3 + Math.random() * 0.25);
+                    if (this.type === 'triangle' || this.type === 'irregular_triangle') {
+                        len *= 0.55; 
+                    }
+                    
+                    let angle = -Math.PI / 3 + (Math.random() * 0.2 - 0.1); 
+                    let dx = Math.cos(angle) * len;
+                    let dy = Math.sin(angle) * len;
+                    
+                    this.hatchLines.push({ lw: lw, x1: offsetX - dx, y1: offsetY - dy, x2: offsetX + dx, y2: offsetY + dy });
+                }
+            }
+
+            makePath(c) {
+                let w = this.size * 1.5;
+                let h = this.size * 1.2;
+                c.beginPath();
+                switch(this.type) {
+                    case 'circle': c.arc(0, 0, this.size, 0, Math.PI * 2); break;
+                    case 'oval': c.ellipse(0, 0, w, h, 0, 0, Math.PI * 2); break;
+                    case 'triangle': c.moveTo(0, -this.size); c.lineTo(-w, this.size); c.lineTo(w, this.size); c.closePath(); break;
+                    case 'rectangle': c.rect(-w/2, -h/2, w, h); break;
+                    case 'irregular_triangle': c.moveTo(this.points[0].x, this.points[0].y); c.lineTo(this.points[1].x, this.points[1].y); c.lineTo(this.points[2].x, this.points[2].y); c.closePath(); break;
+                    case 'oval_ring': c.ellipse(0, 0, this.size * 1.4, this.size * 0.6, 0, 0, Math.PI * 2); break;
+                }
+            }
+
+            createOffscreenCache() {
+                this.cacheCanvas = document.createElement('canvas');
+                // 留足广域光晕的空间防止裁剪
+                const padding = 180; 
+                this.cacheCanvas.width = this.size * 4 + padding * 2;
+                this.cacheCanvas.height = this.size * 4 + padding * 2;
+                let c = this.cacheCanvas.getContext('2d');
+
+                c.translate(this.cacheCanvas.width / 2, this.cacheCanvas.height / 2);
+                c.fillStyle = this.color;
+                c.strokeStyle = this.color;
+                c.lineWidth = this.size * 0.35; 
+                c.lineCap = 'round';
+                c.lineJoin = 'round';
+
+                this.makePath(c);
+                let isStroke = (this.type === 'oval_ring');
+
+                // 只有这里画双重消耗极大的 shadowBlur
+                c.shadowBlur = 100; 
+                c.shadowColor = this.color;
+                if (isStroke) c.stroke(); else c.fill();
+
+                c.shadowBlur = 25; 
+                if (isStroke) c.stroke(); else c.fill();
+            }
+
+            update() {
+                if (isStaircaseMode) {
+                    // 下沉（岩点结阵）速度加快 70%：0.06 -> 0.102
+                    this.x += (this.targetX - this.x) * 0.102;
+                    this.y += (this.targetY - this.y) * 0.102;
+                    this.rotation += (0 - this.rotation) * 0.136;
+                }
+            }
+
+            draw() {
+                let screenY = this.y - cameraY;
+                if (screenY > RENDER_HEIGHT + 400 || screenY < -1000) return;
+
+                ctx.save();
+                ctx.translate(this.x, screenY);
+                ctx.rotate(this.rotation);
+
+                // 1. 贴图！不再实时渲染光晕，极致提速
+                ctx.drawImage(this.cacheCanvas, -this.cacheCanvas.width / 2, -this.cacheCanvas.height / 2);
+
+                // 2. 画动态闪动素描线
+                let blinkAlpha = Math.random() > 0.4 ? 0.85 : 0.15; 
+                ctx.strokeStyle = `rgba(0, 0, 0, ${blinkAlpha})`; 
+                ctx.lineCap = 'round';
+                
+                for (let line of this.hatchLines) {
+                    ctx.beginPath();
+                    ctx.lineWidth = line.lw;
+                    ctx.moveTo(line.x1, line.y1);
+                    ctx.lineTo(line.x2, line.y2);
+                    ctx.stroke();
+                }
+
+                // 3. 画锐利黑描边
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 6; 
+                if (this.type === 'oval_ring') {
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, this.size * 1.4, this.size * 0.6, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                } else {
+                    this.makePath(ctx); 
+                    ctx.stroke(); 
+                }
+
+                ctx.restore();
+            }
+        }
+
+        function initEnvironment() {
+            holds = [];
+            speedLines = [];
+            lightStreams = [];
+            
+            for(let i=0; i<250; i++) lightStreams.push(new LightStream());
+            for(let i=0; i<600; i++) speedLines.push(new SpeedLine());
+
+            for (let i = 0; i < 600; i++) {
+                let x = Math.random() * RENDER_WIDTH;
+                let y = RENDER_HEIGHT - Math.random() * 4000; 
+                holds.push(new Hold(x, y));
+            }
+        }
+
+        function assignNextStairTarget(hold) {
+            hold.targetX = stairCurrentX;
+            hold.targetY = stairCurrentY;
+
+            stairCurrentX += stepWidth * stairDirection;
+            stairCurrentY -= stepHeight; 
+
+            if (stairCurrentX > RENDER_WIDTH - 300) {
+                stairDirection = -1;
+                stairCurrentX = RENDER_WIDTH - 300;
+            } else if (stairCurrentX < 300) {
+                stairDirection = 1;
+                stairCurrentX = 300;
+            }
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && !isStaircaseMode) {
+                isStaircaseMode = true;
+                stairCurrentX = RENDER_WIDTH / 2;
+                stairCurrentY = RENDER_HEIGHT - 100; 
+                stairDirection = 1;
+
+                holds.sort((a, b) => b.y - a.y);
+                holds.forEach(hold => assignNextStairTarget(hold));
+
+                mediaRecorder.start();
+                document.getElementById('recording-indicator').style.display = 'block';
+            }
+            
+            if (e.code === 'KeyR' && isStaircaseMode) {
+                if (mediaRecorder.state === 'recording') {
+                    mediaRecorder.stop();
+                }
+            }
+        });
+
+        function drawBackground() {
+            ctx.fillStyle = '#1A000B'; 
+            ctx.fillRect(0, 0, RENDER_WIDTH, RENDER_HEIGHT);
+
+            lightStreams.forEach(stream => {
+                stream.update();
+                stream.draw();
+            });
+        }
+
+        function gameLoop() {
+            drawBackground();
+
+            speedLines.forEach(line => {
+                line.update();
+                line.draw();
+            });
+
+            if (isStaircaseMode) {
+                // 镜头跟随（下沉）速度加快 70%： 8 -> 13.6
+                cameraY -= 13.6; 
+
+                holds = holds.filter(hold => hold.targetY < cameraY + RENDER_HEIGHT + 500);
+
+                while (stairCurrentY > cameraY - 1500) {
+                    let spawnX = Math.random() * RENDER_WIDTH;
+                    let spawnY = cameraY - 1500 - Math.random() * 1000;
+                    
+                    let newHold = new Hold(spawnX, spawnY);
+                    assignNextStairTarget(newHold);
+                    holds.push(newHold);
+                }
+            }
+
+            holds.forEach(hold => {
+                hold.update();
+                hold.draw();
+            });
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        initEnvironment();
+        gameLoop();
+    </script>
+</body>
+</html>

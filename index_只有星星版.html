@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>攀岩模拟器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            image-rendering: pixelated;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        const isMobileDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+        let gameRunning = false; 
+        let score = 0;
+        let cameraY = 0;
+        
+        let animationFrameId = null;
+        let deathTime = null; 
+        let freeFallStartTime = null; 
+        
+        let keys = {};
+        let keyState = {
+            a: { pressed: false, pressTime: 0 },
+            d: { pressed: false, pressTime: 0 }
+        };
+        const LONG_PRESS_THRESHOLD = 150;
+        
+        let deviceTiltLR = 0; 
+        const TILT_THRESHOLD = 15; 
+
+        const colors = ['#FF0000', '#00FF00', '#0000FF', '#FFFF00', '#FF00FF', '#00FFFF', '#FF4500', '#32CD32'];
+        const holdTypes = ['circle', 'oval', 'triangle', 'rectangle', 'star', 'diamond'];
+
+        // =============== 视差星空系统 ===============
+        let stars = [];
+        for(let i = 0; i < 150; i++) {
+            stars.push({
+                x: Math.random() * window.innerWidth,
+                y: Math.random() * window.innerHeight,
+                size: Math.random() * 2.5 + 0.5,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                speed: Math.random() * 0.6 + 0.2 
+            });
+        }
+
+        function drawStars() {
+            let currentAlpha = 0;
+
+            // 如果已经开始掉落或死亡，计算星星渐现逻辑
+            if (freeFallStartTime !== null) {
+                let timeSinceFreeFall = Date.now() - freeFallStartTime;
+                
+                // 核心修改：等待3秒（3000毫秒）后，星星才开始浮现
+                if (timeSinceFreeFall > 3000) {
+                    // 在随后的2.5秒内平滑地从全黑渐变出来
+                    let fadeProgress = Math.min(1, (timeSinceFreeFall - 3000) / 2500); 
+                    currentAlpha = 0.8 * fadeProgress;
+                }
+            }
+
+            // 如果透明度为0，直接不绘制（保持纯黑）
+            if (currentAlpha <= 0) return;
+
+            for (let s of stars) {
+                let screenY = (s.y - cameraY * s.speed) % canvas.height;
+                if (screenY < 0) screenY += canvas.height;
+
+                ctx.globalAlpha = currentAlpha * (Math.random() * 0.7 + 0.3); 
+
+                ctx.save();
+                ctx.translate(s.x, screenY);
+                ctx.scale(s.size * 1.5, s.size * 1.5);
+
+                ctx.fillStyle = "#ffffff";
+                ctx.beginPath();
+                ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = s.color;
+                for (let i = 0; i < 8; i++) {
+                    ctx.rotate(Math.PI / 4); 
+                    ctx.beginPath();
+                    ctx.ellipse(3, 0, 6, 0.8, 0, 0, Math.PI * 2); 
+                    ctx.fill();
+                }
+                
+                ctx.restore();
+            }
+            ctx.globalAlpha = 1.0;
+        }
+
+        // =============== 体感权限及交互逻辑 ===============
+        let sensorsInitialized = false;
+
+        function handleOrientation(event) {
+            if (event.gamma !== null && event.gamma !== undefined) {
+                deviceTiltLR = event.gamma;
+            }
+        }
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (!sensorsInitialized) {
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    DeviceOrientationEvent.requestPermission()
+                        .then(permissionState => {
+                            if (permissionState === 'granted') {
+                                window.addEventListener('deviceorientation', handleOrientation);
+                            }
+                        })
+                        .catch(console.error);
+                } else {
+                    window.addEventListener('deviceorientation', handleOrientation);
+                }
+                sensorsInitialized = true;
+            }
+
+            let isFalling = !climber.leftHand.grabbing && !climber.rightHand.grabbing;
+            // 只要是在坠落状态（包括纯黑的3秒内），点击屏幕立即重开
+            if (!gameRunning || isFalling) {
+                resetGame();
+                return;
+            }
+
+            e.preventDefault();
+            for (let i = 0; i < e.touches.length; i++) {
+                let touch = e.touches[i];
+                let touchX = touch.clientX; 
+                let touchY = touch.clientY + cameraY;
+
+                let clickedHold = null;
+                for (let hold of holds) {
+                    if (Math.hypot(touchX - hold.x, touchY - hold.y) < hold.size + 30) {
+                        clickedHold = hold;
+                        break;
+                    }
+                }
+
+                if (clickedHold) {
+                    if (climber.leftHand.grabbing && climber.leftHand.grabbedHold === clickedHold) {
+                        climber.leftHand.grabbing = false; climber.leftHand.extended = false; climber.leftHand.grabbedHold = null; continue;
+                    }
+                    if (climber.rightHand.grabbing && climber.rightHand.grabbedHold === clickedHold) {
+                        climber.rightHand.grabbing = false; climber.rightHand.extended = false; climber.rightHand.grabbedHold = null; continue;
+                    }
+
+                    let isLeftHold = clickedHold.x < climber.x;
+                    let targetHand = isLeftHold ? climber.leftHand : climber.rightHand;
+                    let shoulderY = climber.bodyY - 30;
+                    let dist = Math.hypot(clickedHold.x - climber.x, clickedHold.y - shoulderY);
+
+                    if (dist <= climber.hardArmLengthLimit + 30) {
+                        targetHand.grabbing = true; targetHand.extended = true; targetHand.extendProgress = 1; 
+                        targetHand.grabbedHold = clickedHold; targetHand.x = clickedHold.x; targetHand.y = clickedHold.y;
+                        score += 10;
+                    }
+                }
+            }
+        }, {passive: false});
+
+        canvas.addEventListener('mousedown', (e) => {
+            let isFalling = !climber.leftHand.grabbing && !climber.rightHand.grabbing;
+            if (!gameRunning || isFalling) resetGame();
+        });
+
+        class Climber {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height - 150;
+                this.bodyY = this.y;
+                this.vx = 0;
+                this.vy = 0;
+                this.bodyAngle = 0; 
+                this.targetBodyAngle = 0;
+
+                this.leftHand = { x: this.x - 60, y: this.y - 80, extended: false, grabbing: false, grabbedHold: null, extendProgress: 0 };
+                this.rightHand = { x: this.x + 60, y: this.y - 80, extended: false, grabbing: false, grabbedHold: null, extendProgress: 0 };
+                this.leftFoot = { offsetX: -20, offsetY: 60 };
+                this.rightFoot = { offsetX: 20, offsetY: 60 };
+
+                this.headRadius = 15;
+                this.hardArmLengthLimit = 140; 
+                this.currentArmLength = 90;   
+                this.minArmLength = 30;  
+            }
+
+            toggleLeftHand() {
+                if (this.leftHand.grabbing || this.leftHand.extended) {
+                    this.leftHand.grabbing = false; this.leftHand.extended = false; this.leftHand.grabbedHold = null;
+                } else { this.leftHand.extended = true; }
+            }
+
+            toggleRightHand() {
+                if (this.rightHand.grabbing || this.rightHand.extended) {
+                    this.rightHand.grabbing = false; this.rightHand.extended = false; this.rightHand.grabbedHold = null;
+                } else { this.rightHand.extended = true; }
+            }
+
+            update(isVisible) {
+                let now = Date.now();
+
+                if (!isVisible) {
+                    this.leftHand.grabbing = false;
+                    this.rightHand.grabbing = false;
+                    this.targetBodyAngle = 0;
+                } else {
+                    let isKeyboardLeft = keyState.a.pressed && (now - keyState.a.pressTime) > LONG_PRESS_THRESHOLD;
+                    let isKeyboardRight = keyState.d.pressed && (now - keyState.d.pressTime) > LONG_PRESS_THRESHOLD;
+
+                    if (isKeyboardLeft) {
+                        this.targetBodyAngle = -Math.PI / 2; 
+                        this.vx -= 0.5; 
+                        if (!this.leftHand.grabbing) this.leftHand.extended = true;
+                    }
+                    else if (isKeyboardRight) {
+                        this.targetBodyAngle = Math.PI / 2; 
+                        this.vx += 0.5; 
+                        if (!this.rightHand.grabbing) this.rightHand.extended = true;
+                    }
+                    else {
+                        let tiltActive = false;
+                        let tiltFactor = 0; 
+
+                        if (deviceTiltLR < -TILT_THRESHOLD) {
+                            tiltActive = true;
+                            tiltFactor = Math.max(-1, (deviceTiltLR + TILT_THRESHOLD) / 45); 
+                        } else if (deviceTiltLR > TILT_THRESHOLD) {
+                            tiltActive = true;
+                            tiltFactor = Math.min(1, (deviceTiltLR - TILT_THRESHOLD) / 45);
+                        }
+
+                        if (tiltActive) {
+                            this.targetBodyAngle = tiltFactor * (Math.PI / 2.2); 
+                            this.vx += tiltFactor * 0.25; 
+                            
+                            if (tiltFactor < -0.1 && !this.leftHand.grabbing) this.leftHand.extended = true;
+                            if (tiltFactor > 0.1 && !this.rightHand.grabbing) this.rightHand.extended = true;
+                        } else {
+                            this.targetBodyAngle = 0;
+                        }
+                    }
+
+                    if (keys['w'] || keys['W']) this.currentArmLength = Math.max(this.minArmLength, this.currentArmLength - 5);
+                    else if (keys['s'] || keys['S']) this.currentArmLength = Math.min(this.hardArmLengthLimit, this.currentArmLength + 5); 
+                }
+                
+                this.bodyAngle += (this.targetBodyAngle - this.bodyAngle) * 0.15;
+
+                let extendSpeed = 0.05; 
+                this.leftHand.extendProgress += ((this.leftHand.extended ? 1 : 0) - this.leftHand.extendProgress) * extendSpeed;
+                this.rightHand.extendProgress += ((this.rightHand.extended ? 1 : 0) - this.rightHand.extendProgress) * extendSpeed;
+
+                if (!this.leftHand.grabbing) {
+                    let baseAngle = -Math.PI * 3 / 4 + this.bodyAngle * 0.6; 
+                    let reachDistance = this.hardArmLengthLimit * this.leftHand.extendProgress; 
+                    this.leftHand.x = this.x + Math.cos(baseAngle) * reachDistance;
+                    this.leftHand.y = this.bodyY - 30 + Math.sin(baseAngle) * reachDistance;
+                    if (isVisible) this.checkHandCollision(this.leftHand);
+                }
+
+                if (!this.rightHand.grabbing) {
+                    let baseAngle = -Math.PI / 4 + this.bodyAngle * 0.6; 
+                    let reachDistance = this.hardArmLengthLimit * this.rightHand.extendProgress; 
+                    this.rightHand.x = this.x + Math.cos(baseAngle) * reachDistance;
+                    this.rightHand.y = this.bodyY - 30 + Math.sin(baseAngle) * reachDistance;
+                    if (isVisible) this.checkHandCollision(this.rightHand);
+                }
+
+                this.vy += isVisible ? 0.2 : 0.8; 
+                this.vy *= 0.97; this.vx *= 0.97; 
+                this.vx += Math.sin(this.bodyAngle) * 0.3;
+
+                this.applyHandConstraint(this.leftHand); this.applyHandConstraint(this.rightHand);
+                this.applyHandConstraint(this.leftHand); this.applyHandConstraint(this.rightHand);
+
+                let maxFallSpeed = isVisible ? 15 : 45;
+                if (this.vy > maxFallSpeed) this.vy = maxFallSpeed;
+
+                this.x += this.vx; this.y += this.vy; this.bodyY += this.vy;
+
+                if (this.x < 20) { this.x = 20; this.vx *= -0.7; }
+                if (this.x > canvas.width - 20) { this.x = canvas.width - 20; this.vx *= -0.7; }
+            }
+
+            checkHandCollision(hand) {
+                if (hand.extendProgress < 0.3) return; 
+                for (let hold of holds) {
+                    if (Math.hypot(hand.x - hold.x, hand.y - hold.y) < hold.size + 25) { 
+                        hand.grabbing = true; hand.grabbedHold = hold; hand.x = hold.x; hand.y = hold.y; score += 10; break;
+                    }
+                }
+            }
+
+            applyHandConstraint(hand) {
+                if (hand.grabbing && hand.grabbedHold) {
+                    hand.x = hand.grabbedHold.x; hand.y = hand.grabbedHold.y;
+                    let dx = hand.x - this.x; let dy = hand.y - this.bodyY;
+                    let dist = Math.hypot(dx, dy);
+
+                    if (dist > this.currentArmLength) {
+                        let diff = dist - this.currentArmLength; let nx = dx / dist; let ny = dy / dist;
+                        this.x += nx * diff; this.bodyY += ny * diff; this.y = this.bodyY;
+                        let dotProduct = this.vx * nx + this.vy * ny;
+                        if (dotProduct < 0) { this.vx -= dotProduct * nx; this.vy -= dotProduct * ny; }
+                    }
+                }
+            }
+
+            draw() {
+                let cos = Math.cos(this.bodyAngle); let sin = Math.sin(this.bodyAngle);
+                let leftFootX = this.x + (this.leftFoot.offsetX * cos - this.leftFoot.offsetY * sin);
+                let leftFootY = this.bodyY + (this.leftFoot.offsetX * sin + this.leftFoot.offsetY * cos);
+                let rightFootX = this.x + (this.rightFoot.offsetX * cos - this.rightFoot.offsetY * sin);
+                let rightFootY = this.bodyY + (this.rightFoot.offsetX * sin + this.rightFoot.offsetY * cos);
+
+                let screenBodyY = this.bodyY - cameraY; let screenY = this.y - cameraY;
+
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY - 25); ctx.lineTo(this.leftHand.x, this.leftHand.y - cameraY); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY - 25); ctx.lineTo(this.rightHand.x, this.rightHand.y - cameraY); ctx.stroke();
+
+                ctx.lineWidth = 5;
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY + 10); ctx.quadraticCurveTo(this.x - 10, screenY + 35, leftFootX, leftFootY - cameraY); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY + 10); ctx.quadraticCurveTo(this.x + 10, screenY + 35, rightFootX, rightFootY - cameraY); ctx.stroke();
+
+                ctx.lineWidth = 6; ctx.save();
+                ctx.translate(this.x, screenBodyY); ctx.rotate(this.bodyAngle);
+                ctx.beginPath(); ctx.moveTo(0, 25); ctx.lineTo(0, -40); ctx.stroke(); ctx.restore();
+
+                ctx.fillStyle = '#fff'; ctx.save();
+                ctx.translate(this.x, screenBodyY - 50); ctx.rotate(this.bodyAngle * 0.8);
+                ctx.beginPath(); ctx.arc(0, 0, this.headRadius, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(-6, -3, 3, 0, Math.PI * 2); ctx.arc(6, -3, 3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+
+                ctx.fillStyle = this.leftHand.grabbing ? '#0f0' : (this.leftHand.extended ? '#0f0' : '#888');
+                ctx.beginPath(); ctx.arc(this.leftHand.x, this.leftHand.y - cameraY, 10, 0, Math.PI * 2); ctx.fill();
+
+                ctx.fillStyle = this.rightHand.grabbing ? '#0f0' : (this.rightHand.extended ? '#0f0' : '#888');
+                ctx.beginPath(); ctx.arc(this.rightHand.x, this.rightHand.y - cameraY, 10, 0, Math.PI * 2); ctx.fill();
+
+                ctx.fillStyle = '#666'; ctx.beginPath();
+                ctx.ellipse(leftFootX, leftFootY - cameraY, 12, 7, 0, 0, Math.PI * 2);
+                ctx.ellipse(rightFootX, rightFootY - cameraY, 12, 7, 0, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+
+        class Hold {
+            constructor(x, y, type) {
+                this.x = x; this.y = y; this.type = type;
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                this.secondaryColor = colors[Math.floor(Math.random() * colors.length)];
+                this.size = 18 + Math.random() * 25;
+                this.width = this.size * (0.6 + Math.random() * 1.2); this.height = this.size * (0.6 + Math.random() * 1.2);
+                this.rotation = Math.random() * Math.PI * 2; this.pulse = Math.random() * Math.PI * 2;
+            }
+            draw() {
+                let screenY = this.y - cameraY;
+                if (screenY < -100 || screenY > canvas.height + 100) return;
+                this.pulse += 0.05; let pulseScale = 1 + Math.sin(this.pulse) * 0.05;
+
+                ctx.save(); ctx.translate(this.x, screenY); ctx.rotate(this.rotation); ctx.scale(pulseScale, pulseScale);
+                ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+                let gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
+                gradient.addColorStop(0, this.color); gradient.addColorStop(1, this.secondaryColor);
+                ctx.fillStyle = gradient;
+
+                switch(this.type) {
+                    case 'circle': case 'oval': ctx.beginPath(); ctx.ellipse(0, 0, this.width, this.height, 0, 0, Math.PI * 2); ctx.fill(); break;
+                    case 'triangle': ctx.beginPath(); ctx.moveTo(0, -this.size); ctx.lineTo(-this.width, this.size); ctx.lineTo(this.width, this.size); ctx.fill(); break;
+                    default: ctx.fillRect(-this.width/2, -this.height/2, this.width, this.height); break;
+                }
+                ctx.restore();
+            }
+        }
+
+        class Obstacle {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.radius = 20 + Math.random() * 15;
+                this.rotation = Math.random() * Math.PI * 2; this.rotSpeed = (Math.random() > 0.5 ? 1 : -1) * (0.02 + Math.random() * 0.03);
+            }
+            draw() {
+                let screenY = this.y - cameraY;
+                if (screenY < -100 || screenY > canvas.height + 100) return;
+                this.rotation += this.rotSpeed;
+
+                ctx.save(); ctx.translate(this.x, screenY); ctx.rotate(this.rotation);
+                ctx.shadowBlur = 20; ctx.shadowColor = '#ff0000';
+                ctx.fillStyle = '#cc0000'; ctx.beginPath(); ctx.arc(0, 0, this.radius * 0.7, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#ff3333';
+                for(let i = 0; i < 8; i++) {
+                    ctx.rotate(Math.PI * 2 / 8); ctx.beginPath(); ctx.moveTo(-this.radius * 0.2, -this.radius * 0.6);
+                    ctx.lineTo(this.radius * 0.2, -this.radius * 0.6); ctx.lineTo(0, -this.radius); ctx.fill();
+                }
+                ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, this.radius * 0.3, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        const climber = new Climber();
+        let holds = []; let obstacles = [];
+
+        function generateEnvironment() {
+            holds = holds.filter(h => h.y < cameraY + canvas.height + 200);
+            obstacles = obstacles.filter(o => o.y < cameraY + canvas.height + 200);
+
+            let maxHolds = isMobileDevice ? 60 : 250;
+            let repulseDist = isMobileDevice ? 60 : 25;
+            let verticalStep = isMobileDevice ? 10 : 4; 
+            let verticalSpread = isMobileDevice ? 40 : 25;
+
+            let topHoldY = holds.length > 0 ? Math.min(...holds.map(h => h.y)) : canvas.height;
+            while (holds.length < maxHolds || topHoldY > cameraY - 500) {
+                let x = 30 + Math.random() * (canvas.width - 60); 
+                let y = topHoldY - (Math.random() * verticalSpread); 
+                let type = holdTypes[Math.floor(Math.random() * holdTypes.length)];
+                if (!holds.some(h => Math.hypot(h.x - x, h.y - y) < repulseDist)) holds.push(new Hold(x, y, type));
+                topHoldY -= verticalStep; 
+            }
+
+            let topObsY = obstacles.length > 0 ? Math.min(...obstacles.map(o => o.y)) : canvas.height - 400;
+            while (obstacles.length < 10 || topObsY > cameraY - 400) {
+                let x = 30 + Math.random() * (canvas.width - 60); let y = topObsY - (150 + Math.random() * 250);
+                let safe = !holds.some(h => Math.hypot(h.x - x, h.y - y) < 60);
+                if (safe) { obstacles.push(new Obstacle(x, y)); topObsY = y; } else { topObsY -= 10; }
+            }
+        }
+
+        function initEnvironment() {
+            holds = []; obstacles = []; let startY = canvas.height - 200;
+
+            let leftHold = new Hold(canvas.width / 2 - 35, startY, 'circle'); let rightHold = new Hold(canvas.width / 2 + 35, startY - 15, 'square');
+            holds.push(leftHold); holds.push(rightHold);
+
+            let initialHoldCount = isMobileDevice ? 20 : 80;
+            let repulseDist = isMobileDevice ? 60 : 25;
+            let initialSpread = isMobileDevice ? 35 : 15;
+
+            for (let i = 0; i < initialHoldCount; i++) {
+                let x = 30 + Math.random() * (canvas.width - 60); 
+                let y = canvas.height - 50 - i * initialSpread;
+                if (y > startY - 60 && y < startY + 60 && x > canvas.width / 2 - 80 && x < canvas.width / 2 + 80) continue;
+                if (!holds.some(h => Math.hypot(h.x - x, h.y - y) < repulseDist)) {
+                    holds.push(new Hold(x, y, holdTypes[Math.floor(Math.random() * holdTypes.length)]));
+                }
+            }
+
+            climber.leftHand.grabbing = true; climber.leftHand.grabbedHold = leftHold; climber.leftHand.x = leftHold.x; climber.leftHand.y = leftHold.y;
+            climber.leftHand.extended = true; climber.leftHand.extendProgress = 1;
+            climber.rightHand.grabbing = true; climber.rightHand.grabbedHold = rightHold; climber.rightHand.x = rightHold.x; climber.rightHand.y = rightHold.y;
+            climber.rightHand.extended = true; climber.rightHand.extendProgress = 1;
+            
+            climber.x = canvas.width / 2; climber.bodyY = startY + 50; climber.y = climber.bodyY;
+            climber.currentArmLength = Math.max(Math.hypot(climber.x - leftHold.x, climber.bodyY - leftHold.y), Math.hypot(climber.x - rightHold.x, climber.bodyY - rightHold.y), climber.hardArmLengthLimit);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            let key = e.key.toLowerCase(); keys[key] = true;
+            if (key === 'r') resetGame();
+            if (gameRunning) {
+                if (key === 'a' && !keyState.a.pressed) { keyState.a.pressed = true; keyState.a.pressTime = Date.now(); }
+                if (key === 'd' && !keyState.d.pressed) { keyState.d.pressed = true; keyState.d.pressTime = Date.now(); }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            let key = e.key.toLowerCase(); keys[key] = false;
+            if (gameRunning) {
+                let now = Date.now();
+                if (key === 'a') { keyState.a.pressed = false; if (now - keyState.a.pressTime < LONG_PRESS_THRESHOLD) climber.toggleLeftHand(); }
+                if (key === 'd') { keyState.d.pressed = false; if (now - keyState.d.pressTime < LONG_PRESS_THRESHOLD) climber.toggleRightHand(); }
+            }
+        });
+
+        function gameLoop() {
+            ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            let isFalling = !climber.leftHand.grabbing && !climber.rightHand.grabbing;
+            let isVisible = gameRunning && !isFalling;
+
+            // 记录坠落开始的时间，用以计算3秒黑屏和后续星空渐变
+            if (!isVisible) {
+                if (freeFallStartTime === null) freeFallStartTime = Date.now();
+            } else {
+                freeFallStartTime = null;
+            }
+
+            // 星空绘制逻辑内部已经处理了3秒延迟
+            drawStars();
+
+            generateEnvironment();
+
+            let targetCameraY = climber.bodyY - canvas.height * 0.6; 
+            cameraY += (targetCameraY - cameraY) * 0.1;
+
+            climber.update(isVisible); 
+
+            // 只有在存活并未掉落时，才会渲染物理实体
+            if (isVisible) {
+                for (let obs of obstacles) obs.draw();
+                holds.sort((a, b) => a.y - b.y); 
+                for (let hold of holds) hold.draw();
+                climber.draw();
+            }
+
+            if (gameRunning) {
+                let headX = climber.x; let headY = climber.bodyY - 50; 
+                for (let obs of obstacles) {
+                    if (Math.hypot(headX - obs.x, headY - obs.y) < climber.headRadius + obs.radius) { gameOver(); }
+                }
+
+                if (climber.bodyY - cameraY > canvas.height + 100) { gameOver(); }
+            }
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            if(!gameRunning) return; 
+            gameRunning = false; 
+            deathTime = Date.now(); 
+            // 如果撞到机关死亡时双手还抓着，也要确保进入纯黑掉落状态
+            if (freeFallStartTime === null) freeFallStartTime = Date.now(); 
+        }
+
+        function resetGame() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+
+            score = 0; cameraY = 0; keys = {};
+            keyState.a.pressed = false; keyState.d.pressed = false;
+            
+            deathTime = null; 
+            freeFallStartTime = null; 
+            
+            initEnvironment(); 
+            
+            gameRunning = true; 
+            gameLoop();
+        }
+
+        resetGame(); 
+
+    </script>
+</body>
+</html>

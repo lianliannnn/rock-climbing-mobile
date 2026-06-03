@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>攀岩模拟器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            image-rendering: pixelated;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; 
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 15px;
+            z-index: 10;
+        }
+
+        #side-panel {
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid #444;
+            border-radius: 12px;
+            padding: 15px;
+            width: 280px;
+            color: #fff;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            pointer-events: auto; 
+        }
+
+        .panel-section {
+            margin-bottom: 15px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .panel-section:last-child {
+            margin-bottom: 0;
+            padding-bottom: 0;
+            border-bottom: none;
+        }
+
+        .data-row {
+            font-size: 22px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            margin-top: 10px;
+            font-size: 14px;
+        }
+        .legend-icon-danger {
+            width: 24px;
+            height: 24px;
+            background: radial-gradient(circle, #ff3333, #aa0000);
+            border-radius: 50%;
+            box-shadow: 0 0 10px #ff0000;
+            margin-right: 10px;
+            position: relative;
+        }
+        .legend-icon-danger::after {
+            content: '';
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 10px; height: 10px;
+            background: #000;
+            border-radius: 50%;
+        }
+        .legend-icon-goal {
+            width: 24px;
+            height: 24px;
+            background: linear-gradient(135deg, #00FF00, #ADFF2F);
+            box-shadow: 0 0 10px #00FF00;
+            margin-right: 10px;
+        }
+
+        .controls-text {
+            font-size: 13px;
+            color: #ccc;
+            line-height: 1.6;
+        }
+
+        .key {
+            display: inline-block;
+            background: #333;
+            color: #fff;
+            padding: 2px 6px;
+            border-radius: 4px;
+            margin: 0 2px;
+            border: 1px solid #555;
+            font-weight: bold;
+        }
+
+        #instructions {
+            color: #00ffcc;
+            font-size: 14px;
+            font-weight: bold;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #444;
+            align-self: flex-start;
+        }
+
+        #mobile-controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            pointer-events: auto;
+            z-index: 15;
+        }
+        .mob-btn {
+            width: 60px;
+            height: 60px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            backdrop-filter: blur(4px);
+        }
+        .mob-btn:active {
+            background: rgba(0, 255, 204, 0.5);
+        }
+
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 36px;
+            text-align: center;
+            display: none;
+            background: rgba(0,0,0,0.9);
+            padding: 40px;
+            border-radius: 15px;
+            border: 2px solid #fff;
+            z-index: 20;
+            box-shadow: 0 0 30px rgba(0, 255, 204, 0.4);
+            pointer-events: auto;
+        }
+        #gameOver button {
+            margin-top: 25px;
+            padding: 12px 40px;
+            font-size: 20px;
+            cursor: pointer;
+            background: linear-gradient(135deg, #00ffcc, #0088aa);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+        }
+
+        /* 修改：让提示变为真正的可点击按钮 */
+        #initPrompt {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #000;
+            background: #00ffcc;
+            font-size: 18px;
+            font-weight: bold;
+            text-align: center;
+            padding: 20px 30px;
+            border-radius: 30px;
+            border: 2px solid #fff;
+            z-index: 50;
+            pointer-events: auto; /* 必须允许点击 */
+            cursor: pointer;
+            box-shadow: 0 0 25px rgba(0,255,204,0.6);
+            animation: pulse 2s infinite;
+        }
+        #initPrompt:active {
+            background: #00ccaa;
+        }
+
+        @keyframes pulse {
+            0% { transform: translate(-50%, -50%) scale(1); opacity: 0.9; }
+            50% { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(1); opacity: 0.9; }
+        }
+
+        @media (max-width: 768px) {
+            #ui-layer { padding: 5px; }
+            #side-panel { 
+                width: auto; 
+                display: inline-block;
+                padding: 6px 12px; 
+                background: rgba(0, 0, 0, 0.2); 
+                border: 1px solid rgba(255,255,255,0.1);
+                border-radius: 8px;
+            }
+            .panel-section { margin-bottom: 4px; padding-bottom: 4px; border-bottom: none; }
+            
+            #data-section { display: flex; gap: 12px; } 
+            .data-row { font-size: 14px; margin-bottom: 0; } 
+            
+            .legend-row { font-size: 10px; margin-top: 3px; }
+            .legend-icon-danger, .legend-icon-goal { width: 10px; height: 10px; margin-right: 5px; }
+            
+            .controls-text { display: none !important; } 
+            
+            .restart-hint { font-size: 11px !important; margin-top: 5px !important; }
+            .dev-credit { display: block !important; font-size: 10px; color: #aaa; margin-top: 3px !important; }
+
+            #instructions { 
+                font-size: 10px; 
+                padding: 4px 8px; 
+                width: 85%; 
+                align-self: center; 
+                margin-bottom: 5px; 
+                background: rgba(0, 0, 0, 0.4);
+                border: 1px solid rgba(255,255,255,0.1);
+            }
+            #gameOver { font-size: 20px; padding: 15px; width: 85%; }
+            #gameOver button { padding: 10px 25px; font-size: 16px; }
+            
+            .mob-btn { width: 45px; height: 45px; font-size: 18px; }
+            #mobile-controls { bottom: 30px; right: 10px; gap: 8px;}
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="initPrompt">👆 首次游玩：点击此处授权体感并开始</div>
+
+    <div id="ui-layer">
+        <div id="side-panel">
+            <div class="panel-section" id="data-section">
+                <div class="data-row">🏔️ 高度: <span id="height">0</span>m</div>
+                <div class="data-row">⭐ 分数: <span id="score">0</span></div>
+            </div>
+            <div class="panel-section" style="padding-bottom: 0;">
+                <div class="legend-row" style="color: #ff5555; font-weight: bold;">
+                    <div class="legend-icon-danger"></div>
+                    🚨 致命物体 (碰到即死)
+                </div>
+                <div class="legend-row" style="color: #00ffcc; font-weight: bold;">
+                    <div class="legend-icon-goal"></div>
+                    🏆 目标物体 (抓取+10分)
+                </div>
+            </div>
+            <div class="panel-section controls-text">
+                <div style="margin-bottom: 5px; font-weight: bold; color: #fff;">🎮 键盘控制说明</div>
+                <div><span class="key highlight">A/D 短按</span> 伸收 左/右手</div>
+                <div><span class="key highlight">A/D 长按</span> 摇摆并向45°伸手</div>
+                <div><span class="key">W / S</span> 引体向上/下放</div>
+            </div>
+            
+            <div class="restart-hint" style="color: #00ffcc; font-size: 13px; font-weight: bold; margin-top: 10px;">
+                🔄 重新开始：按 <span class="key" style="background:#555; border-color:#777;">R</span> 键
+            </div>
+            <div class="dev-credit" style="color: #aaa; font-size: 11px; margin-top: 5px;">
+                <div>开发者：赵莲涟</div>
+            </div>
+        </div>
+
+        <div id="instructions">
+            💡 手机：轻微倾斜手机强力摇摆，直接点击你想抓的岩点！
+        </div>
+    </div>
+
+    <div id="mobile-controls">
+        <div class="mob-btn" id="btn-up">⬆️</div>
+        <div class="mob-btn" id="btn-down">⬇️</div>
+    </div>
+
+    <div id="gameOver">
+        <div>💀 游戏结束!</div>
+        <div id="deathReason" style="font-size: 18px; color: #ff4444; margin-top: 10px; font-weight: bold;"></div>
+        <div style="font-size: 20px; margin-top: 10px;">最终高度: <span id="finalHeight">0</span>m</div>
+        <button onclick="resetGame()">🔄 重新开始</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        const isMobileDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+        let gameRunning = false; 
+        let score = 0;
+        let cameraY = 0;
+        
+        let animationFrameId = null;
+        let deathTime = null; 
+        let freeFallStartTime = null; 
+        
+        let keys = {};
+        let keyState = {
+            a: { pressed: false, pressTime: 0 },
+            d: { pressed: false, pressTime: 0 }
+        };
+        const LONG_PRESS_THRESHOLD = 150;
+        
+        let deviceTiltLR = 0; 
+        const TILT_THRESHOLD = 15; 
+
+        const colors = ['#FF0000', '#00FF00', '#0000FF', '#FFFF00', '#FF00FF', '#00FFFF', '#FF4500', '#32CD32'];
+        const holdTypes = ['circle', 'oval', 'triangle', 'rectangle', 'star', 'diamond'];
+
+        // =============== 视差星空系统 ===============
+        let stars = [];
+        for(let i = 0; i < 150; i++) {
+            stars.push({
+                x: Math.random() * window.innerWidth,
+                y: Math.random() * window.innerHeight,
+                size: Math.random() * 2.5 + 0.5,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                speed: Math.random() * 0.6 + 0.2 
+            });
+        }
+
+        function drawStars() {
+            let currentAlpha = 0;
+
+            if (freeFallStartTime) {
+                let timeSinceFreeFall = Date.now() - freeFallStartTime;
+                if (timeSinceFreeFall >= 2500) {
+                    let fadeProgress = Math.min(1, (timeSinceFreeFall - 2500) / 2000); 
+                    currentAlpha = Math.max(currentAlpha, 0.8 * fadeProgress);
+                }
+            }
+
+            if (currentAlpha <= 0) return;
+
+            for (let s of stars) {
+                let screenY = (s.y - cameraY * s.speed) % canvas.height;
+                if (screenY < 0) screenY += canvas.height;
+
+                ctx.globalAlpha = currentAlpha * (Math.random() * 0.7 + 0.3); 
+
+                ctx.save();
+                ctx.translate(s.x, screenY);
+                ctx.scale(s.size * 1.5, s.size * 1.5);
+
+                ctx.fillStyle = "#ffffff";
+                ctx.beginPath();
+                ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = s.color;
+                for (let i = 0; i < 8; i++) {
+                    ctx.rotate(Math.PI / 4); 
+                    ctx.beginPath();
+                    ctx.ellipse(3, 0, 6, 0.8, 0, 0, Math.PI * 2); 
+                    ctx.fill();
+                }
+                
+                ctx.restore();
+            }
+            ctx.globalAlpha = 1.0;
+        }
+
+        // =============== 体感权限修复逻辑 ===============
+        let sensorsInitialized = false;
+
+        function handleOrientation(event) {
+            if (event.gamma !== null && event.gamma !== undefined) {
+                deviceTiltLR = event.gamma;
+            }
+        }
+
+        // 绑定明确的按钮点击事件来请求权限
+        const initBtn = document.getElementById('initPrompt');
+        initBtn.addEventListener('click', () => {
+            initBtn.style.display = 'none'; // 隐藏按钮
+
+            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                // iOS 13+ 需要主动授权
+                DeviceOrientationEvent.requestPermission()
+                    .then(permissionState => {
+                        if (permissionState === 'granted') {
+                            window.addEventListener('deviceorientation', handleOrientation);
+                        } else {
+                            console.warn("体感权限被拒绝。");
+                        }
+                    })
+                    .catch(console.error);
+            } else {
+                // 安卓或旧设备直接监听
+                window.addEventListener('deviceorientation', handleOrientation);
+            }
+            sensorsInitialized = true;
+        });
+        // ===========================================
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameRunning) return;
+            e.preventDefault();
+
+            let rect = canvas.getBoundingClientRect();
+            for (let i = 0; i < e.touches.length; i++) {
+                let touch = e.touches[i];
+                let touchX = touch.clientX; 
+                let touchY = touch.clientY + cameraY;
+
+                let clickedHold = null;
+                for (let hold of holds) {
+                    if (Math.hypot(touchX - hold.x, touchY - hold.y) < hold.size + 30) {
+                        clickedHold = hold;
+                        break;
+                    }
+                }
+
+                if (clickedHold) {
+                    if (climber.leftHand.grabbing && climber.leftHand.grabbedHold === clickedHold) {
+                        climber.leftHand.grabbing = false; climber.leftHand.extended = false; climber.leftHand.grabbedHold = null; continue;
+                    }
+                    if (climber.rightHand.grabbing && climber.rightHand.grabbedHold === clickedHold) {
+                        climber.rightHand.grabbing = false; climber.rightHand.extended = false; climber.rightHand.grabbedHold = null; continue;
+                    }
+
+                    let isLeftHold = clickedHold.x < climber.x;
+                    let targetHand = isLeftHold ? climber.leftHand : climber.rightHand;
+                    let shoulderY = climber.bodyY - 30;
+                    let dist = Math.hypot(clickedHold.x - climber.x, clickedHold.y - shoulderY);
+
+                    if (dist <= climber.hardArmLengthLimit + 30) {
+                        targetHand.grabbing = true; targetHand.extended = true; targetHand.extendProgress = 1; 
+                        targetHand.grabbedHold = clickedHold; targetHand.x = clickedHold.x; targetHand.y = clickedHold.y;
+                        score += 10;
+                    }
+                }
+            }
+        }, {passive: false});
+
+        const btnUp = document.getElementById('btn-up');
+        const btnDown = document.getElementById('btn-down');
+        
+        btnUp.addEventListener('touchstart', (e) => { e.preventDefault(); keys['w'] = true; });
+        btnUp.addEventListener('touchend', (e) => { e.preventDefault(); keys['w'] = false; });
+        btnDown.addEventListener('touchstart', (e) => { e.preventDefault(); keys['s'] = true; });
+        btnDown.addEventListener('touchend', (e) => { e.preventDefault(); keys['s'] = false; });
+
+        class Climber {
+            constructor() {
+                this.x = canvas.width / 2;
+                this.y = canvas.height - 150;
+                this.bodyY = this.y;
+                this.vx = 0;
+                this.vy = 0;
+                this.bodyAngle = 0; 
+                this.targetBodyAngle = 0;
+
+                this.leftHand = { x: this.x - 60, y: this.y - 80, extended: false, grabbing: false, grabbedHold: null, extendProgress: 0 };
+                this.rightHand = { x: this.x + 60, y: this.y - 80, extended: false, grabbing: false, grabbedHold: null, extendProgress: 0 };
+                this.leftFoot = { offsetX: -20, offsetY: 60 };
+                this.rightFoot = { offsetX: 20, offsetY: 60 };
+
+                this.headRadius = 15;
+                this.hardArmLengthLimit = 140; 
+                this.currentArmLength = 90;   
+                this.minArmLength = 30;  
+            }
+
+            toggleLeftHand() {
+                if (this.leftHand.grabbing || this.leftHand.extended) {
+                    this.leftHand.grabbing = false; this.leftHand.extended = false; this.leftHand.grabbedHold = null;
+                } else { this.leftHand.extended = true; }
+            }
+
+            toggleRightHand() {
+                if (this.rightHand.grabbing || this.rightHand.extended) {
+                    this.rightHand.grabbing = false; this.rightHand.extended = false; this.rightHand.grabbedHold = null;
+                } else { this.rightHand.extended = true; }
+            }
+
+            update(isAlive) {
+                let now = Date.now();
+
+                if (!isAlive) {
+                    this.leftHand.grabbing = false;
+                    this.rightHand.grabbing = false;
+                    this.targetBodyAngle = 0;
+                } else {
+                    let isKeyboardLeft = keyState.a.pressed && (now - keyState.a.pressTime) > LONG_PRESS_THRESHOLD;
+                    let isKeyboardRight = keyState.d.pressed && (now - keyState.d.pressTime) > LONG_PRESS_THRESHOLD;
+
+                    if (isKeyboardLeft) {
+                        this.targetBodyAngle = -Math.PI / 2; 
+                        this.vx -= 0.5; 
+                        if (!this.leftHand.grabbing) this.leftHand.extended = true;
+                    }
+                    else if (isKeyboardRight) {
+                        this.targetBodyAngle = Math.PI / 2; 
+                        this.vx += 0.5; 
+                        if (!this.rightHand.grabbing) this.rightHand.extended = true;
+                    }
+                    else {
+                        // 手机倾斜摇摆核心代码
+                        let tiltActive = false;
+                        let tiltFactor = 0; 
+
+                        if (deviceTiltLR < -TILT_THRESHOLD) {
+                            tiltActive = true;
+                            tiltFactor = Math.max(-1, (deviceTiltLR + TILT_THRESHOLD) / 45); 
+                        } else if (deviceTiltLR > TILT_THRESHOLD) {
+                            tiltActive = true;
+                            tiltFactor = Math.min(1, (deviceTiltLR - TILT_THRESHOLD) / 45);
+                        }
+
+                        if (tiltActive) {
+                            this.targetBodyAngle = tiltFactor * (Math.PI / 2.2); 
+                            this.vx += tiltFactor * 0.25; 
+                            
+                            if (tiltFactor < -0.1 && !this.leftHand.grabbing) this.leftHand.extended = true;
+                            if (tiltFactor > 0.1 && !this.rightHand.grabbing) this.rightHand.extended = true;
+                        } else {
+                            this.targetBodyAngle = 0;
+                        }
+                    }
+
+                    if (keys['w'] || keys['W']) this.currentArmLength = Math.max(this.minArmLength, this.currentArmLength - 5);
+                    else if (keys['s'] || keys['S']) this.currentArmLength = Math.min(this.hardArmLengthLimit, this.currentArmLength + 5); 
+                }
+                
+                this.bodyAngle += (this.targetBodyAngle - this.bodyAngle) * 0.15;
+
+                let extendSpeed = 0.05; 
+                this.leftHand.extendProgress += ((this.leftHand.extended ? 1 : 0) - this.leftHand.extendProgress) * extendSpeed;
+                this.rightHand.extendProgress += ((this.rightHand.extended ? 1 : 0) - this.rightHand.extendProgress) * extendSpeed;
+
+                if (!this.leftHand.grabbing) {
+                    let baseAngle = -Math.PI * 3 / 4 + this.bodyAngle * 0.6; 
+                    let reachDistance = this.hardArmLengthLimit * this.leftHand.extendProgress; 
+                    this.leftHand.x = this.x + Math.cos(baseAngle) * reachDistance;
+                    this.leftHand.y = this.bodyY - 30 + Math.sin(baseAngle) * reachDistance;
+                    if (isAlive) this.checkHandCollision(this.leftHand);
+                }
+
+                if (!this.rightHand.grabbing) {
+                    let baseAngle = -Math.PI / 4 + this.bodyAngle * 0.6; 
+                    let reachDistance = this.hardArmLengthLimit * this.rightHand.extendProgress; 
+                    this.rightHand.x = this.x + Math.cos(baseAngle) * reachDistance;
+                    this.rightHand.y = this.bodyY - 30 + Math.sin(baseAngle) * reachDistance;
+                    if (isAlive) this.checkHandCollision(this.rightHand);
+                }
+
+                this.vy += isAlive ? 0.2 : 0.8; 
+                this.vy *= 0.97; this.vx *= 0.97; 
+                this.vx += Math.sin(this.bodyAngle) * 0.3;
+
+                this.applyHandConstraint(this.leftHand); this.applyHandConstraint(this.rightHand);
+                this.applyHandConstraint(this.leftHand); this.applyHandConstraint(this.rightHand);
+
+                let maxFallSpeed = isAlive ? 15 : 45;
+                if (this.vy > maxFallSpeed) this.vy = maxFallSpeed;
+
+                this.x += this.vx; this.y += this.vy; this.bodyY += this.vy;
+
+                if (this.x < 20) { this.x = 20; this.vx *= -0.7; }
+                if (this.x > canvas.width - 20) { this.x = canvas.width - 20; this.vx *= -0.7; }
+            }
+
+            checkHandCollision(hand) {
+                if (hand.extendProgress < 0.3) return; 
+                for (let hold of holds) {
+                    if (Math.hypot(hand.x - hold.x, hand.y - hold.y) < hold.size + 25) { 
+                        hand.grabbing = true; hand.grabbedHold = hold; hand.x = hold.x; hand.y = hold.y; score += 10; break;
+                    }
+                }
+            }
+
+            applyHandConstraint(hand) {
+                if (hand.grabbing && hand.grabbedHold) {
+                    hand.x = hand.grabbedHold.x; hand.y = hand.grabbedHold.y;
+                    let dx = hand.x - this.x; let dy = hand.y - this.bodyY;
+                    let dist = Math.hypot(dx, dy);
+
+                    if (dist > this.currentArmLength) {
+                        let diff = dist - this.currentArmLength; let nx = dx / dist; let ny = dy / dist;
+                        this.x += nx * diff; this.bodyY += ny * diff; this.y = this.bodyY;
+                        let dotProduct = this.vx * nx + this.vy * ny;
+                        if (dotProduct < 0) { this.vx -= dotProduct * nx; this.vy -= dotProduct * ny; }
+                    }
+                }
+            }
+
+            draw() {
+                let cos = Math.cos(this.bodyAngle); let sin = Math.sin(this.bodyAngle);
+                let leftFootX = this.x + (this.leftFoot.offsetX * cos - this.leftFoot.offsetY * sin);
+                let leftFootY = this.bodyY + (this.leftFoot.offsetX * sin + this.leftFoot.offsetY * cos);
+                let rightFootX = this.x + (this.rightFoot.offsetX * cos - this.rightFoot.offsetY * sin);
+                let rightFootY = this.bodyY + (this.rightFoot.offsetX * sin + this.rightFoot.offsetY * cos);
+
+                let screenBodyY = this.bodyY - cameraY; let screenY = this.y - cameraY;
+
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY - 25); ctx.lineTo(this.leftHand.x, this.leftHand.y - cameraY); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY - 25); ctx.lineTo(this.rightHand.x, this.rightHand.y - cameraY); ctx.stroke();
+
+                ctx.lineWidth = 5;
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY + 10); ctx.quadraticCurveTo(this.x - 10, screenY + 35, leftFootX, leftFootY - cameraY); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.x, screenBodyY + 10); ctx.quadraticCurveTo(this.x + 10, screenY + 35, rightFootX, rightFootY - cameraY); ctx.stroke();
+
+                ctx.lineWidth = 6; ctx.save();
+                ctx.translate(this.x, screenBodyY); ctx.rotate(this.bodyAngle);
+                ctx.beginPath(); ctx.moveTo(0, 25); ctx.lineTo(0, -40); ctx.stroke(); ctx.restore();
+
+                ctx.fillStyle = '#fff'; ctx.save();
+                ctx.translate(this.x, screenBodyY - 50); ctx.rotate(this.bodyAngle * 0.8);
+                ctx.beginPath(); ctx.arc(0, 0, this.headRadius, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(-6, -3, 3, 0, Math.PI * 2); ctx.arc(6, -3, 3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+
+                ctx.fillStyle = this.leftHand.grabbing ? '#0f0' : (this.leftHand.extended ? '#0f0' : '#888');
+                ctx.beginPath(); ctx.arc(this.leftHand.x, this.leftHand.y - cameraY, 10, 0, Math.PI * 2); ctx.fill();
+
+                ctx.fillStyle = this.rightHand.grabbing ? '#0f0' : (this.rightHand.extended ? '#0f0' : '#888');
+                ctx.beginPath(); ctx.arc(this.rightHand.x, this.rightHand.y - cameraY, 10, 0, Math.PI * 2); ctx.fill();
+
+                ctx.fillStyle = '#666'; ctx.beginPath();
+                ctx.ellipse(leftFootX, leftFootY - cameraY, 12, 7, 0, 0, Math.PI * 2);
+                ctx.ellipse(rightFootX, rightFootY - cameraY, 12, 7, 0, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+
+        class Hold {
+            constructor(x, y, type) {
+                this.x = x; this.y = y; this.type = type;
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                this.secondaryColor = colors[Math.floor(Math.random() * colors.length)];
+                this.size = 18 + Math.random() * 25;
+                this.width = this.size * (0.6 + Math.random() * 1.2); this.height = this.size * (0.6 + Math.random() * 1.2);
+                this.rotation = Math.random() * Math.PI * 2; this.pulse = Math.random() * Math.PI * 2;
+            }
+            draw() {
+                let screenY = this.y - cameraY;
+                if (screenY < -100 || screenY > canvas.height + 100) return;
+                this.pulse += 0.05; let pulseScale = 1 + Math.sin(this.pulse) * 0.05;
+
+                ctx.save(); ctx.translate(this.x, screenY); ctx.rotate(this.rotation); ctx.scale(pulseScale, pulseScale);
+                ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+                let gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 1.5);
+                gradient.addColorStop(0, this.color); gradient.addColorStop(1, this.secondaryColor);
+                ctx.fillStyle = gradient;
+
+                switch(this.type) {
+                    case 'circle': case 'oval': ctx.beginPath(); ctx.ellipse(0, 0, this.width, this.height, 0, 0, Math.PI * 2); ctx.fill(); break;
+                    case 'triangle': ctx.beginPath(); ctx.moveTo(0, -this.size); ctx.lineTo(-this.width, this.size); ctx.lineTo(this.width, this.size); ctx.fill(); break;
+                    default: ctx.fillRect(-this.width/2, -this.height/2, this.width, this.height); break;
+                }
+                ctx.restore();
+            }
+        }
+
+        class Obstacle {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.radius = 20 + Math.random() * 15;
+                this.rotation = Math.random() * Math.PI * 2; this.rotSpeed = (Math.random() > 0.5 ? 1 : -1) * (0.02 + Math.random() * 0.03);
+            }
+            draw() {
+                let screenY = this.y - cameraY;
+                if (screenY < -100 || screenY > canvas.height + 100) return;
+                this.rotation += this.rotSpeed;
+
+                ctx.save(); ctx.translate(this.x, screenY); ctx.rotate(this.rotation);
+                ctx.shadowBlur = 20; ctx.shadowColor = '#ff0000';
+                ctx.fillStyle = '#cc0000'; ctx.beginPath(); ctx.arc(0, 0, this.radius * 0.7, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#ff3333';
+                for(let i = 0; i < 8; i++) {
+                    ctx.rotate(Math.PI * 2 / 8); ctx.beginPath(); ctx.moveTo(-this.radius * 0.2, -this.radius * 0.6);
+                    ctx.lineTo(this.radius * 0.2, -this.radius * 0.6); ctx.lineTo(0, -this.radius); ctx.fill();
+                }
+                ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, this.radius * 0.3, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        const climber = new Climber();
+        let holds = []; let obstacles = [];
+
+        function generateEnvironment() {
+            holds = holds.filter(h => h.y < cameraY + canvas.height + 200);
+            obstacles = obstacles.filter(o => o.y < cameraY + canvas.height + 200);
+
+            let maxHolds = isMobileDevice ? 60 : 250;
+            let repulseDist = isMobileDevice ? 60 : 25;
+            let verticalStep = isMobileDevice ? 10 : 4; 
+            let verticalSpread = isMobileDevice ? 40 : 25;
+
+            let topHoldY = holds.length > 0 ? Math.min(...holds.map(h => h.y)) : canvas.height;
+            while (holds.length < maxHolds || topHoldY > cameraY - 500) {
+                let x = 30 + Math.random() * (canvas.width - 60); 
+                let y = topHoldY - (Math.random() * verticalSpread); 
+                let type = holdTypes[Math.floor(Math.random() * holdTypes.length)];
+                if (!holds.some(h => Math.hypot(h.x - x, h.y - y) < repulseDist)) holds.push(new Hold(x, y, type));
+                topHoldY -= verticalStep; 
+            }
+
+            let topObsY = obstacles.length > 0 ? Math.min(...obstacles.map(o => o.y)) : canvas.height - 400;
+            while (obstacles.length < 10 || topObsY > cameraY - 400) {
+                let x = 30 + Math.random() * (canvas.width - 60); let y = topObsY - (150 + Math.random() * 250);
+                let safe = !holds.some(h => Math.hypot(h.x - x, h.y - y) < 60);
+                if (safe) { obstacles.push(new Obstacle(x, y)); topObsY = y; } else { topObsY -= 10; }
+            }
+        }
+
+        function initEnvironment() {
+            holds = []; obstacles = []; let startY = canvas.height - 200;
+
+            let leftHold = new Hold(canvas.width / 2 - 35, startY, 'circle'); let rightHold = new Hold(canvas.width / 2 + 35, startY - 15, 'square');
+            holds.push(leftHold); holds.push(rightHold);
+
+            let initialHoldCount = isMobileDevice ? 20 : 80;
+            let repulseDist = isMobileDevice ? 60 : 25;
+            let initialSpread = isMobileDevice ? 35 : 15;
+
+            for (let i = 0; i < initialHoldCount; i++) {
+                let x = 30 + Math.random() * (canvas.width - 60); 
+                let y = canvas.height - 50 - i * initialSpread;
+                if (y > startY - 60 && y < startY + 60 && x > canvas.width / 2 - 80 && x < canvas.width / 2 + 80) continue;
+                if (!holds.some(h => Math.hypot(h.x - x, h.y - y) < repulseDist)) {
+                    holds.push(new Hold(x, y, holdTypes[Math.floor(Math.random() * holdTypes.length)]));
+                }
+            }
+
+            climber.leftHand.grabbing = true; climber.leftHand.grabbedHold = leftHold; climber.leftHand.x = leftHold.x; climber.leftHand.y = leftHold.y;
+            climber.leftHand.extended = true; climber.leftHand.extendProgress = 1;
+            climber.rightHand.grabbing = true; climber.rightHand.grabbedHold = rightHold; climber.rightHand.x = rightHold.x; climber.rightHand.y = rightHold.y;
+            climber.rightHand.extended = true; climber.rightHand.extendProgress = 1;
+            
+            climber.x = canvas.width / 2; climber.bodyY = startY + 50; climber.y = climber.bodyY;
+            climber.currentArmLength = Math.max(Math.hypot(climber.x - leftHold.x, climber.bodyY - leftHold.y), Math.hypot(climber.x - rightHold.x, climber.bodyY - rightHold.y), climber.hardArmLengthLimit);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            let key = e.key.toLowerCase(); keys[key] = true;
+            if (key === 'r') resetGame();
+            if (gameRunning) {
+                if (key === 'a' && !keyState.a.pressed) { keyState.a.pressed = true; keyState.a.pressTime = Date.now(); }
+                if (key === 'd' && !keyState.d.pressed) { keyState.d.pressed = true; keyState.d.pressTime = Date.now(); }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            let key = e.key.toLowerCase(); keys[key] = false;
+            if (gameRunning) {
+                let now = Date.now();
+                if (key === 'a') { keyState.a.pressed = false; if (now - keyState.a.pressTime < LONG_PRESS_THRESHOLD) climber.toggleLeftHand(); }
+                if (key === 'd') { keyState.d.pressed = false; if (now - keyState.d.pressTime < LONG_PRESS_THRESHOLD) climber.toggleRightHand(); }
+            }
+        });
+
+        function gameLoop() {
+            ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            if (!climber.leftHand.grabbing && !climber.rightHand.grabbing) {
+                if (freeFallStartTime === null) freeFallStartTime = Date.now(); 
+            } else {
+                freeFallStartTime = null; 
+            }
+
+            drawStars();
+
+            generateEnvironment();
+
+            let targetCameraY = climber.bodyY - canvas.height * 0.6; 
+            cameraY += (targetCameraY - cameraY) * 0.1;
+
+            for (let obs of obstacles) obs.draw();
+            holds.sort((a, b) => a.y - b.y); for (let hold of holds) hold.draw();
+
+            climber.update(gameRunning); climber.draw();
+
+            if (gameRunning) {
+                let headX = climber.x; let headY = climber.bodyY - 50; 
+                for (let obs of obstacles) {
+                    if (Math.hypot(headX - obs.x, headY - obs.y) < climber.headRadius + obs.radius) { gameOver("碰到致命机关了！"); }
+                }
+
+                let height = Math.max(0, Math.floor((canvas.height - 150 - climber.bodyY) / 10));
+                document.getElementById('height').textContent = height;
+                if (height * 10 > score) score = height * 10;
+                document.getElementById('score').textContent = score;
+
+                if (climber.bodyY - cameraY > canvas.height + 100) { gameOver("坠崖了！"); }
+            }
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver(reason) {
+            if(!gameRunning) return; 
+            gameRunning = false; 
+            deathTime = Date.now(); 
+            let finalHeight = Math.max(0, Math.floor((canvas.height - 150 - climber.bodyY) / 10));
+            document.getElementById('deathReason').textContent = "死因: " + reason;
+            document.getElementById('finalHeight').textContent = finalHeight;
+            
+            setTimeout(() => {
+                document.getElementById('gameOver').style.display = 'block';
+            }, 4500);
+        }
+
+        function resetGame() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+
+            score = 0; cameraY = 0; keys = {};
+            keyState.a.pressed = false; keyState.d.pressed = false;
+            
+            deathTime = null; 
+            freeFallStartTime = null; 
+
+            document.getElementById('gameOver').style.display = 'none'; 
+            document.getElementById('height').textContent = "0";
+            document.getElementById('score').textContent = "0";
+            
+            initEnvironment(); 
+            
+            gameRunning = true; 
+            gameLoop();
+        }
+
+        // ====== 秒开游戏 ======
+        if (!isMobileDevice) {
+            document.getElementById('mobile-controls').style.display = 'none';
+            document.getElementById('instructions').style.display = 'none';
+            let initBtn = document.getElementById('initPrompt');
+            if (initBtn) initBtn.style.display = 'none'; // 电脑端不需要提示点击
+        }
+        resetGame(); // 直接开始
+
+    </script>
+</body>
+</html>
